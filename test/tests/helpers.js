@@ -2,10 +2,57 @@ var makeDom = require("../utils").makeDom;
 var helpers = require("../..");
 var assert = require("assert");
 
+/* globals Proxy, Reflect */
+
+// Counts array reads to detect repeated membership scans.
+function countReads(nodes) {
+	var reads = 0;
+	var proxy = new Proxy(nodes, {
+		get: function(target, property, receiver) {
+			reads++;
+			return Reflect.get(target, property, receiver);
+		}
+	});
+	return [proxy, function() { return reads; }];
+}
+
+function makeNode(name, parent) {
+	return { type: "tag", name: name, attribs: {}, children: [], parent: parent || null };
+}
+
 describe("helpers", function() {
 	describe("removeSubsets", function() {
 		var removeSubsets = helpers.removeSubsets;
 		var dom = makeDom("<div><p><span></span></p><p></p></div>")[0];
+
+		it("does not repeatedly walk shared ancestors", function() {
+			var parent = makeNode("div");
+			var reads = 0;
+			var depth, leaves = [];
+			function defineParent(node, ancestor) {
+				Object.defineProperty(node, "parent", {
+					get: function() {
+						reads++;
+						return ancestor;
+					}
+				});
+			}
+			for (depth = 0; depth < 1000; depth++) {
+				var ancestor = parent;
+				parent = makeNode("div");
+				defineParent(parent, ancestor);
+			}
+			for (depth = 0; depth < 1000; depth++) {
+				leaves.push(makeNode("p", parent));
+			}
+			assert.deepStrictEqual(removeSubsets(leaves.slice()), leaves);
+			assert.ok(reads < 3000, "ancestors read " + reads + " times");
+		});
+
+		it("leaves an unchanged input untouched", function() {
+			var nodes = Object.freeze([dom.children[0], dom.children[1]]);
+			assert.strictEqual(removeSubsets(nodes), nodes);
+		});
 
 		it("removes identical trees", function() {
 			var matches = removeSubsets([dom, dom]);
@@ -25,6 +72,16 @@ describe("helpers", function() {
 		it("Does not remove unique trees", function() {
 			var matches = removeSubsets([dom.children[0], dom.children[1]]);
 			assert.equal(matches.length, 2);
+		});
+
+		it("Handles large arrays in linear time", function() {
+			var divs = makeDom(new Array(501).join("<div><p></p></div>"));
+			var ps = divs.map(function(div) { return div.children[0]; });
+			var counted = countReads(ps.concat(divs, divs));
+			var nodes = counted[0];
+
+			assert.deepStrictEqual(removeSubsets(nodes).slice(), divs);
+			assert.ok(counted[1]() < 10 * 2500, "array read " + counted[1]() + " times");
 		});
 	});
 
@@ -84,6 +141,24 @@ describe("helpers", function() {
 
 		it("sorts nodes in document order", function() {
 			assert.deepEqual(uniqueSort([a, dom, span, p]), [dom, p, span, a]);
+		});
+
+		it("skips holes in sparse arrays", function() {
+			var nodes = [];
+			nodes[0] = makeNode("p");
+			nodes[2] = makeNode("p");
+			assert.equal(uniqueSort(nodes).length, 2);
+		});
+
+		it("removes duplicates from large arrays in linear time", function() {
+			var detached = [], idx;
+			for (idx = 0; idx < 1000; idx++) {
+				detached.push(makeNode("p"));
+			}
+			var counted = countReads(detached.concat(detached.slice().reverse()));
+
+			assert.equal(uniqueSort(counted[0]).length, detached.length);
+			assert.ok(counted[1]() < 10 * 2000, "array read " + counted[1]() + " times");
 		});
 	});
 });

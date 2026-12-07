@@ -118,6 +118,18 @@ describe("helpers", function() {
 		it("reports when the nodes are identical", function() {
 			assert.equal(compareDocumentPosition(span, span), 0);
 		});
+
+		it("reports the order of siblings below a deep chain of ancestors", function() {
+			var depth = 2000;
+			var parent = makeDom(new Array(depth + 1).join("<div>") + "<p></p><a></a>")[0];
+			while (parent.children[0].name === "div") {
+				parent = parent.children[0];
+			}
+			var first = parent.children[0];
+			var second = parent.children[1];
+
+			assert.equal(compareDocumentPosition(second, first), 4);
+		});
 	});
 
 	describe("uniqueSort", function() {
